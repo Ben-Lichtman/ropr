@@ -177,7 +177,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 		.filter(|(g, _)| !stack_pivot | g.is_stack_pivot())
 		.filter(|(g, _)| !base_pivot | g.is_base_pivot())
 		.collect::<Vec<_>>();
-	gadgets.sort_unstable_by(|(_, addr1), (_, addr2)| addr1.cmp(addr2));
+	gadgets.sort_unstable_by_key(|(_, addr)| *addr);
 
 	let gadget_count = gadgets.len();
 
