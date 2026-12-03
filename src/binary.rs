@@ -28,124 +28,80 @@ impl Binary {
 
 	pub fn path(&self) -> &Path { &self.path }
 
+	fn raw_sections(&self) -> Vec<Section<'_>> {
+		vec![Section {
+			file_offset: 0,
+			section_vaddr: 0,
+			program_base: 0,
+			bytes: &self.bytes,
+			bitness: Bitness::Bits64,
+		}]
+	}
+
+	fn elf_sections(&self, e: goblin::elf::Elf) -> Result<Vec<Section<'_>>> {
+		let bitness = if e.is_64 {
+			Bitness::Bits64
+		} else {
+			Bitness::Bits32
+		};
+		let sections = e
+			.program_headers
+			.iter()
+			.filter(|header| header.p_flags & PF_X != 0)
+			.map(|header| {
+				let start_offset = header.p_offset as usize;
+				let end_offset = start_offset + header.p_filesz as usize;
+				Section {
+					file_offset: start_offset,
+					section_vaddr: header.p_vaddr as usize,
+					program_base: 0,
+					bytes: &self.bytes[start_offset..end_offset],
+					bitness,
+				}
+			})
+			.collect::<Vec<_>>();
+		Ok(sections)
+	}
+
+	fn pe_sections(&self, p: goblin::pe::PE, zero: bool) -> Result<Vec<Section<'_>>> {
+		let bitness = if p.is_64 {
+			Bitness::Bits64
+		} else {
+			Bitness::Bits32
+		};
+		let sections = p
+			.sections
+			.iter()
+			.filter(|section| (section.characteristics & IMAGE_SCN_MEM_EXECUTE) != 0)
+			.map(|section| {
+				let start_offset = section.pointer_to_raw_data as usize;
+				let end_offset = start_offset + section.size_of_raw_data as usize;
+				Section {
+					file_offset: start_offset,
+					section_vaddr: section.virtual_address as usize,
+					program_base: if zero { 0 } else { p.image_base as _ },
+					bytes: &self.bytes[start_offset..end_offset],
+					bitness,
+				}
+			})
+			.collect::<Vec<_>>();
+		Ok(sections)
+	}
+
 	pub fn sections(&self, raw: Option<bool>, zero: bool) -> Result<Vec<Section<'_>>> {
 		match raw {
-			Some(true) => Ok(vec![Section {
-				file_offset: 0,
-				section_vaddr: 0,
-				program_base: 0,
-				bytes: &self.bytes,
-				bitness: Bitness::Bits64,
-			}]),
+			Some(true) => Ok(self.raw_sections()),
 			Some(false) => match Object::parse(&self.bytes)? {
-				Object::Elf(e) => {
-					let bitness = if e.is_64 {
-						Bitness::Bits64
-					} else {
-						Bitness::Bits32
-					};
-					let sections = e
-						.program_headers
-						.iter()
-						.filter(|header| header.p_flags & PF_X != 0)
-						.map(|header| {
-							let start_offset = header.p_offset as usize;
-							let end_offset = start_offset + header.p_filesz as usize;
-							Section {
-								file_offset: start_offset,
-								section_vaddr: header.p_vaddr as usize,
-								program_base: 0,
-								bytes: &self.bytes[start_offset..end_offset],
-								bitness,
-							}
-						})
-						.collect::<Vec<_>>();
-					Ok(sections)
-				}
-				Object::PE(p) => {
-					let bitness = if p.is_64 {
-						Bitness::Bits64
-					} else {
-						Bitness::Bits32
-					};
-					let sections = p
-						.sections
-						.iter()
-						.filter(|section| (section.characteristics & IMAGE_SCN_MEM_EXECUTE) != 0)
-						.map(|section| {
-							let start_offset = section.pointer_to_raw_data as usize;
-							let end_offset = start_offset + section.size_of_raw_data as usize;
-							Section {
-								file_offset: start_offset,
-								section_vaddr: section.virtual_address as usize,
-								program_base: if zero { 0 } else { p.image_base as _ },
-								bytes: &self.bytes[start_offset..end_offset],
-								bitness,
-							}
-						})
-						.collect::<Vec<_>>();
-					Ok(sections)
-				}
+				Object::Elf(e) => self.elf_sections(e),
+				Object::PE(p) => self.pe_sections(p, zero),
 				Object::Unknown(_) => Err(Error::ParseErr),
 				_ => Err(Error::Unsupported),
 			},
 			// Default behaviour - fall back to raw if able
 			None => match Object::parse(&self.bytes)? {
-				Object::Elf(e) => {
-					let bitness = if e.is_64 {
-						Bitness::Bits64
-					} else {
-						Bitness::Bits32
-					};
-					let sections = e
-						.program_headers
-						.iter()
-						.filter(|header| header.p_flags & PF_X != 0)
-						.map(|header| {
-							let start_offset = header.p_offset as usize;
-							let end_offset = start_offset + header.p_filesz as usize;
-							Section {
-								file_offset: start_offset,
-								section_vaddr: header.p_vaddr as usize,
-								program_base: 0,
-								bytes: &self.bytes[start_offset..end_offset],
-								bitness,
-							}
-						})
-						.collect::<Vec<_>>();
-					Ok(sections)
-				}
-				Object::PE(p) => {
-					let bitness = if p.is_64 {
-						Bitness::Bits64
-					} else {
-						Bitness::Bits32
-					};
-					let sections = p
-						.sections
-						.iter()
-						.filter(|section| (section.characteristics & IMAGE_SCN_MEM_EXECUTE) != 0)
-						.map(|section| {
-							let start_offset = section.pointer_to_raw_data as usize;
-							let end_offset = start_offset + section.size_of_raw_data as usize;
-							Section {
-								file_offset: start_offset,
-								section_vaddr: section.virtual_address as usize,
-								program_base: if zero { 0 } else { p.image_base as _ },
-								bytes: &self.bytes[start_offset..end_offset],
-								bitness,
-							}
-						})
-						.collect::<Vec<_>>();
-					Ok(sections)
-				}
-				_ => Ok(vec![Section {
-					file_offset: 0,
-					section_vaddr: 0,
-					program_base: 0,
-					bytes: &self.bytes,
-					bitness: Bitness::Bits32,
-				}]),
+				Object::Elf(e) => self.elf_sections(e),
+				Object::PE(p) => self.pe_sections(p, zero),
+				_ => Ok(self.raw_sections()),
 			},
 		}
 	}
