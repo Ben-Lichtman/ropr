@@ -3,7 +3,11 @@ use std::{
 	path::{Path, PathBuf},
 };
 
-use goblin::{Object, elf64::program_header::PF_X, pe::section_table::IMAGE_SCN_MEM_EXECUTE};
+use goblin::{
+	Object,
+	elf64::program_header::PF_X,
+	pe::section_table::{IMAGE_SCN_MEM_DISCARDABLE, IMAGE_SCN_MEM_EXECUTE},
+};
 
 use crate::error::{Error, Result};
 
@@ -63,16 +67,25 @@ impl Binary {
 		Ok(sections)
 	}
 
-	fn pe_sections(&self, p: goblin::pe::PE, zero: bool) -> Result<Vec<Section<'_>>> {
+	fn pe_sections(
+		&self,
+		p: goblin::pe::PE,
+		zero: bool,
+		skip_discarded: bool,
+	) -> Result<Vec<Section<'_>>> {
 		let bitness = if p.is_64 {
 			Bitness::Bits64
 		} else {
 			Bitness::Bits32
 		};
+
 		let sections = p
 			.sections
 			.iter()
 			.filter(|section| (section.characteristics & IMAGE_SCN_MEM_EXECUTE) != 0)
+			.filter(|section| {
+				!skip_discarded || (section.characteristics & IMAGE_SCN_MEM_DISCARDABLE) == 0
+			})
 			.map(|section| {
 				let start_offset = section.pointer_to_raw_data as usize;
 				let end_offset = start_offset + section.size_of_raw_data as usize;
@@ -88,19 +101,24 @@ impl Binary {
 		Ok(sections)
 	}
 
-	pub fn sections(&self, raw: Option<bool>, zero: bool) -> Result<Vec<Section<'_>>> {
+	pub fn sections(
+		&self,
+		raw: Option<bool>,
+		zero: bool,
+		skip_discarded: bool,
+	) -> Result<Vec<Section<'_>>> {
 		match raw {
 			Some(true) => Ok(self.raw_sections()),
 			Some(false) => match Object::parse(&self.bytes)? {
 				Object::Elf(e) => self.elf_sections(e),
-				Object::PE(p) => self.pe_sections(p, zero),
+				Object::PE(p) => self.pe_sections(p, zero, skip_discarded),
 				Object::Unknown(_) => Err(Error::ParseErr),
 				_ => Err(Error::Unsupported),
 			},
 			// Default behaviour - fall back to raw if able
 			None => match Object::parse(&self.bytes)? {
 				Object::Elf(e) => self.elf_sections(e),
-				Object::PE(p) => self.pe_sections(p, zero),
+				Object::PE(p) => self.pe_sections(p, zero, skip_discarded),
 				_ => Ok(self.raw_sections()),
 			},
 		}

@@ -75,6 +75,10 @@ struct Opt {
 	#[clap(short = 'z', long)]
 	zero_base: bool,
 
+	// Skip discarded sections in PE files
+	#[clap(long)]
+	skip_discarded: bool,
+
 	/// The path of the file to inspect
 	binary: PathBuf,
 }
@@ -99,7 +103,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
 	let b = opts.binary;
 	let b = Binary::new(b)?;
-	let sections = b.sections(opts.raw, opts.zero_base)?;
+	let sections = b.sections(opts.raw, opts.zero_base, opts.skip_discarded)?;
 
 	let noisy = opts.noisy;
 	let colour = opts.colour;
